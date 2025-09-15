@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <title>刮刮卡智能推算器</title>
+  <style>
+    body { font-family: sans-serif; padding: 10px; }
+    h2 { margin-bottom: 10px; }
+    .controls { margin-bottom: 10px; }
+    .grid { display: grid; gap: 2px; max-height: 65vh; overflow: auto; }
+    .cell {
+      width: 30px; height: 30px;
+      display: flex; align-items: center; justify-content: center;
+      border: 1px solid #ccc; border-radius: 4px;
+      background: #eee; cursor: pointer; font-size: 12px;
+      position: relative;
+    }
+    .filled { background: white; }
+    .target { border: 2px solid gold; }
+    .suggested { background: #d0f0d0; }
+    .score-label {
+      position: absolute;
+      top: -12px; right: -2px;
+      font-size: 10px; color: red;
+    }
+    .progress { margin-top: 10px; height: 20px; background: #eee; border-radius: 10px; overflow: hidden; }
+    .progress-bar { height: 100%; background: #4caf50; text-align: center; color: white; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h2 id="card-title">目前卡片：卡 A (10×24 = 240格)</h2>
+
+  <div class="controls">
+    <button onclick="switchCard('A')">切換到卡 A</button>
+    <button onclick="switchCard('B')">切換到卡 B</button>
+    <input type="number" id="searchNum" placeholder="輸入目標數字" oninput="renderGrid()">
+    <label>
+      顯示可能格數：
+      <select id="suggestCount" onchange="renderGrid()">
+        <option value="3">3 格</option>
+        <option value="5">5 格</option>
+        <option value="10">10 格</option>
+      </select>
+    </label>
+    <button onclick="resetCard()">重新開始</button>
+    <button onclick="exportData()">匯出資料</button>
+    <input type="file" id="importFile" onchange="importData(event)" style="display:none;">
+    <button onclick="document.getElementById('importFile').click()">匯入資料</button>
+  </div>
+
+  <div id="grid" class="grid"></div>
+  <div class="progress">
+    <div id="progress-bar" class="progress-bar">0%</div>
+  </div>
+
+  <script>
+    let activeCard = 'A';
+    let cardA = Array.from({ length: 10 }, () => Array(24).fill(null));
+    let cardB = Array.from({ length: 10 }, () => Array(30).fill(null));
+
+    function getActiveGrid() {
+      return activeCard === 'A' ? cardA : cardB;
+    }
+
+    function maxNumForCard() {
+      return activeCard === 'A' ? 240 : 300;
+    }
+
+    function switchCard(card) {
+      activeCard = card;
+      updateCardTitle();
+      renderGrid();
+    }
+
+    function updateCardTitle() {
+      const title = document.getElementById("card-title");
+      if (activeCard === 'A') {
+        title.textContent = "目前卡片：卡 A (10×24 = 240格)";
+      } else {
+        title.textContent = "目前卡片：卡 B (10×30 = 300格)";
+      }
+    }
+
+    function handleInput(r, c) {
+      let grid = getActiveGrid();
+      let num = prompt("輸入數字：");
+      if (num !== null && num.trim() !== "") {
+        num = parseInt(num);
+        // 防止重複
+        if (grid.flat().includes(num)) {
+          alert("這個數字已經填過了！");
+          return;
+        }
+        grid[r][c] = num;
+        renderGrid();
+      }
+    }
+
+    function suggestCells(grid, searchNum) {
+      const suggestions = [];
+      const rows = grid.length;
+      const cols = grid[0].length;
+
+      if (!searchNum) return suggestions;
+      searchNum = parseInt(searchNum);
+
+      const neighbors = [searchNum - 1, searchNum + 1];
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (grid[r][c] === null) {
+            let score = 0;
+
+            // 缺口分析
+            const rowFilled = grid[r].filter(x => x !== null).length;
+            score += (cols - rowFilled);
+
+            // 鄰近數字加分
+            for (const n of neighbors) {
+              if (grid[r].includes(n)) score += 5;
+              if (grid.map(row => row[c]).includes(n)) score += 5;
+            }
+
+            // 學習分數：鄰近已填數字越多，加分
+            const filledNearby = countNearbyNumbers(grid, r, c);
+            score += filledNearby;
+
+            suggestions.push({ r, c, score });
+          }
+        }
+      }
+
+      // ✅ 根據選單決定顯示幾格
+      const count = parseInt(document.getElementById("suggestCount").value);
+      return suggestions.sort((a, b) => b.score - a.score).slice(0, count);
+    }
+
+    function countNearbyNumbers(grid, r, c) {
+      const dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+      let count = 0;
+      for (const [dr, dc] of dirs) {
+        const nr = r + dr, nc = c + dc;
+        if (nr >= 0 && nr < grid.length && nc >= 0 && nc < grid[0].length) {
+          if (grid[nr][nc] !== null) count++;
+        }
+      }
+      return count;
+    }
+
+    function renderGrid() {
+      const gridDiv = document.getElementById("grid");
+      gridDiv.innerHTML = "";
+      const grid = getActiveGrid();
+      const searchNum = document.getElementById("searchNum").value;
+
+      gridDiv.style.gridTemplateColumns = `repeat(${grid[0].length}, 30px)`;
+
+      const suggestions = suggestCells(grid, searchNum);
+
+      grid.forEach((row, r) => {
+        row.forEach((cell, c) => {
+          const div = document.createElement("div");
+          div.className = "cell";
+          if (cell) div.classList.add("filled");
+          if (cell && cell == searchNum) div.classList.add("target");
+
+          const sug = suggestions.find(s => s.r === r && s.c === c);
+          if (sug) {
+            div.classList.add("suggested");
+            const scoreLabel = document.createElement("div");
+            scoreLabel.className = "score-label";
+            scoreLabel.textContent = sug.score;
+            div.appendChild(scoreLabel);
+          }
+
+          div.textContent = cell || "?";
+          div.onclick = () => handleInput(r, c);
+          gridDiv.appendChild(div);
+        });
+      });
+
+      updateProgress(grid);
+    }
+
+    function updateProgress(grid) {
+      const total = maxNumForCard();
+      const filled = grid.flat().filter(x => x !== null).length;
+      const percent = Math.round((filled / total) * 100);
+
+      const bar = document.getElementById("progress-bar");
+      bar.style.width = percent + "%";
+      bar.textContent = `${filled}/${total} (${percent}%)`;
+
+      if (filled === total) {
+        alert("🎉 已完成這張卡片！");
+      }
+    }
+
+    function resetCard() {
+      if (activeCard === 'A') {
+        cardA = Array.from({ length: 10 }, () => Array(24).fill(null));
+      } else {
+        cardB = Array.from({ length: 10 }, () => Array(30).fill(null));
+      }
+      renderGrid();
+    }
+
+    function exportData() {
+      const data = {
+        activeCard,
+        cardA,
+        cardB,
+      };
+      const blob = new Blob([JSON.stringify(data)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "scratch_data.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function importData(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const data = JSON.parse(e.target.result);
+        cardA = data.cardA;
+        cardB = data.cardB;
+        activeCard = data.activeCard;
+        updateCardTitle();
+        renderGrid();
+      };
+      reader.readAsText(file);
+    }
+
+    // 初始化
+    updateCardTitle();
+    renderGrid();
+  </script>
+</body>
+</html>
